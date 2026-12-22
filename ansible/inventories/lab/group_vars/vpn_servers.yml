@@ -1,0 +1,4 @@
+---
+required_services:
+  - wg-quick@wg0.service
+wireguard_mtu: 1380

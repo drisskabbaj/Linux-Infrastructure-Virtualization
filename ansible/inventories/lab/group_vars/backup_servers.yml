@@ -1,0 +1,3 @@
+---
+required_services:
+  - ssh.service

@@ -1,0 +1,123 @@
+---
+- name: Clone and start the private Debian guests
+  hosts: all
+  gather_facts: false
+  connection: local
+  any_errors_fatal: true
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    ownership: "Managed by Linux Infrastructure Virtualization / {{ inventory_hostname }}"
+  module_defaults:
+    group/community.proxmox.proxmox:
+      api_host: "{{ pve_host }}"
+      api_port: "{{ pve_port }}"
+      api_user: "{{ pve_user }}"
+      api_token_id: "{{ pve_token_id }}"
+      validate_certs: true
+  tasks:
+    - name: Require distinct guest identities and an API token
+      ansible.builtin.assert:
+        that:
+          - lookup('env', 'PROXMOX_TOKEN_SECRET') | length > 0
+          - vm_id | int != pve_template_id | int
+          - groups.all | map('extract', hostvars, 'vm_id') | map('int') | unique | length == groups.all | length
+          - groups.all | map('extract', hostvars, 'ansible_host') | unique | length == groups.all | length
+          - admin_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+          - admin_user not in ['root', 'operator', 'sudo', 'users', 'staff', 'backup', 'daemon', 'systemd-network', backup_user]
+          - lookup('file', admin_public_key) is match('^ssh-ed25519 ')
+
+    - name: Look up the selected Debian template
+      community.proxmox.proxmox_vm_info:
+        node: "{{ pve_node }}"
+        vmid: "{{ pve_template_id }}"
+        type: qemu
+      register: source_info
+
+    - name: Confirm that the template name and ID match
+      ansible.builtin.assert:
+        that:
+          - source_info.proxmox_vms | length == 1
+          - source_info.proxmox_vms[0].template
+          - source_info.proxmox_vms[0].name == pve_template
+
+    - name: Inspect the requested ID across the cluster
+      community.proxmox.proxmox_vm_info:
+        vmid: "{{ vm_id }}"
+        config: current
+      register: existing
+
+    - name: Refuse to adopt unrelated guests or silently change their network
+      vars:
+        guest: "{{ existing.proxmox_vms[0] }}"
+      ansible.builtin.assert:
+        that:
+          - guest.node == pve_node
+          - guest.name == inventory_hostname
+          - guest.type == 'qemu'
+          - not guest.template
+          - guest.config.description | default('') | trim == ownership
+          - ('ip=' ~ ansible_host ~ '/' ~ lan_prefix) in guest.config.ipconfig0.split(',')
+          - ('gw=' ~ lan_gateway) in guest.config.ipconfig0.split(',')
+          - ('bridge=' ~ pve_bridge) in guest.config.net0.split(',')
+        fail_msg: Review the existing guest in Proxmox before proceeding.
+      when: existing.proxmox_vms | length > 0
+
+    - name: Prepare a new guest before first boot
+      when: existing.proxmox_vms | length == 0
+      block:
+        - name: Create an independent full clone
+          community.proxmox.proxmox_kvm:
+            node: "{{ pve_node }}"
+            clone: "{{ pve_template }}"
+            vmid: "{{ pve_template_id }}"
+            newid: "{{ vm_id }}"
+            name: "{{ inventory_hostname }}"
+            full: true
+            storage: "{{ pve_storage }}"
+            timeout: 900
+            state: present
+          register: clone_result
+
+        - name: Stop if another process claimed the ID
+          ansible.builtin.assert:
+            that: clone_result.changed
+
+        - name: Move the inherited adapter to the private bridge
+          community.proxmox.proxmox_nic:
+            vmid: "{{ vm_id }}"
+            interface: net0
+            bridge: "{{ pve_bridge }}"
+            model: virtio
+            state: present
+
+        - name: Configure cloud-init and protect the guest
+          community.proxmox.proxmox_kvm:
+            node: "{{ pve_node }}"
+            vmid: "{{ vm_id }}"
+            name: "{{ inventory_hostname }}"
+            description: "{{ ownership }}"
+            cores: "{{ vm_cores }}"
+            memory: "{{ vm_memory }}"
+            ciuser: "{{ admin_user }}"
+            sshkeys: "{{ lookup('file', admin_public_key) }}"
+            nameservers: "{{ lan_dns }}"
+            ipconfig:
+              ipconfig0: "ip={{ ansible_host }}/{{ lan_prefix }},gw={{ lan_gateway }}"
+            ciupgrade: false
+            protection: true
+            onboot: true
+            update: true
+            state: present
+
+    - name: Start the protected VM
+      community.proxmox.proxmox_kvm:
+        node: "{{ pve_node }}"
+        vmid: "{{ vm_id }}"
+        state: started
+
+    - name: Wait for an SSH banner without accepting unknown host keys
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host }}"
+        port: 22
+        search_regex: ^SSH-
+        timeout: 300

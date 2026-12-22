@@ -1,0 +1,54 @@
+---
+all:
+  vars:
+    pve_host: pve.example.net
+    pve_port: 8006
+    pve_node: pve-lab
+    pve_user: provision@pve
+    pve_token_id: lab
+    pve_template: bookworm-cloud
+    pve_template_id: 9100
+    pve_bridge: vmbr2
+    pve_storage: local-lvm
+    admin_user: labadmin
+    admin_public_key: ~/.ssh/lab_ed25519.pub
+    ansible_ssh_private_key_file: ~/.ssh/lab_ed25519
+    management_networks:
+      - 192.0.2.0/28
+    lan_prefix: 24
+    lan_gateway: 198.51.100.1
+    lan_dns:
+      - 198.51.100.1
+    vpn_address: 10.77.0.1/24
+    vpn_probe: tester@client.example.net
+    vpn_probe_interface: wg0
+    vpn_peers:
+      - address: 10.77.0.2
+        public_key: REPLACE_WITH_CLIENT_PUBLIC_KEY
+    app_domain: status.example.net
+    app_certificate: ~/lab-secrets/fullchain.pem
+    app_private_key: ~/lab-secrets/privkey.pem
+    backup_public_key: ~/lab-secrets/restic.pub
+    backup_private_key: ~/lab-secrets/restic
+  children:
+    app_servers:
+      hosts:
+        app01:
+          ansible_host: 198.51.100.11
+          vm_id: 211
+          vm_cores: 2
+          vm_memory: 2048
+    vpn_servers:
+      hosts:
+        vpn01:
+          ansible_host: 198.51.100.12
+          vm_id: 212
+          vm_cores: 1
+          vm_memory: 1024
+    backup_servers:
+      hosts:
+        backup01:
+          ansible_host: 198.51.100.13
+          vm_id: 213
+          vm_cores: 2
+          vm_memory: 2048

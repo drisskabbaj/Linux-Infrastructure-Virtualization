@@ -1,0 +1,5 @@
+---
+required_services:
+  - docker.service
+  - nginx.service
+  - restic-backup.timer

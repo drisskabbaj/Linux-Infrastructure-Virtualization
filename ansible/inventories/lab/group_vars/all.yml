@@ -1,0 +1,16 @@
+---
+ansible_user: "{{ admin_user }}"
+app_address: "{{ hostvars[groups['app_servers'][0]].ansible_host }}"
+gateway_address: "{{ hostvars[groups['vpn_servers'][0]].ansible_host }}"
+backup_address: "{{ hostvars[groups['backup_servers'][0]].ansible_host }}"
+vpn_port: 51820
+vpn_clients: "{{ vpn_peers | map(attribute='address') | list }}"
+app_tls: true
+app_port: "{{ 443 if app_tls else 80 }}"
+app_root: /srv/demo
+docker_backend_port: 8080
+backup_user: restic
+backup_path: /repository
+external_backup: false
+restore_snapshot: latest
+restore_parent: /var/lib/restic/restores
