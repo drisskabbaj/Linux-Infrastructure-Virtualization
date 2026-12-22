@@ -1,0 +1,8 @@
+/.venv/
+/.ansible/
+
+/ansible/inventories/lab/hosts.yml
+/infrastructure/packer/proxmox.pkrvars.hcl
+
+client.key
+client.pub

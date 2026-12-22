@@ -1,0 +1,13 @@
+---
+# Generated from versions.yml by make sync-versions.
+collections:
+  - name: ansible.utils
+    version: 6.1.1
+  - name: community.proxmox
+    version: 2.1.0
+  - name: community.docker
+    version: 5.4.2
+  - name: community.general
+    version: 14.1.0
+  - name: ansible.posix
+    version: 2.2.2
