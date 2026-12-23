@@ -1,0 +1,55 @@
+---
+- name: Install WireGuard utilities
+  ansible.builtin.apt:
+    name: wireguard-tools
+    state: present
+
+- name: Restrict the WireGuard directory
+  ansible.builtin.file:
+    path: /etc/wireguard
+    state: directory
+    mode: "0700"
+
+- name: Generate the gateway identity once
+  ansible.builtin.shell:
+    cmd: umask 077 && wg genkey > /etc/wireguard/server.key
+    creates: /etc/wireguard/server.key
+  no_log: true
+
+- name: Load the gateway key in memory
+  ansible.builtin.slurp:
+    src: /etc/wireguard/server.key
+  register: wireguard_key
+  no_log: true
+
+- name: Install the isolated WireGuard configuration check
+  ansible.builtin.copy:
+    src: validate-wg.sh
+    dest: /usr/local/sbin/validate-wg
+    mode: "0700"
+
+- name: Validate and install the peer configuration
+  ansible.builtin.template:
+    src: wg0.conf.j2
+    dest: /etc/wireguard/wg0.conf
+    mode: "0600"
+    validate: /usr/local/sbin/validate-wg %s
+  no_log: true
+  diff: false
+  notify: Restart WireGuard
+
+- name: Enable IPv4 routing after the forwarding filter is active
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_forward
+    value: "1"
+    sysctl_file: /etc/sysctl.d/90-wireguard.conf
+    sysctl_set: true
+
+- name: Activate the configured gateway
+  ansible.builtin.meta: flush_handlers
+
+- name: Start WireGuard at boot
+  ansible.builtin.systemd_service:
+    name: wg-quick@wg0
+    state: started
+    enabled: true

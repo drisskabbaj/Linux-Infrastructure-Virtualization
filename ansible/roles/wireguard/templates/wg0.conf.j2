@@ -1,0 +1,11 @@
+[Interface]
+Address = {{ vpn_address }}
+ListenPort = {{ vpn_port }}
+MTU = {{ wireguard_mtu }}
+PrivateKey = {{ wireguard_key.content | b64decode | trim }}
+{% for peer in vpn_peers %}
+
+[Peer]
+PublicKey = {{ peer.public_key }}
+AllowedIPs = {{ peer.address }}/32
+{% endfor %}
