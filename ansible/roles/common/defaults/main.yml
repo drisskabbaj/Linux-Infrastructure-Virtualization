@@ -1,0 +1,12 @@
+---
+common_timezone: Etc/UTC
+common_packages:
+  - ca-certificates
+  - curl
+  - nftables
+  - unattended-upgrades
+  - qemu-guest-agent
+  - sudo
+  - python3-apt
+  - openssh-server
+  - iproute2

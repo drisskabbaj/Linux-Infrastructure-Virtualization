@@ -1,0 +1,32 @@
+---
+- name: Create the nftables service override directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/nftables.service.d
+    state: directory
+    mode: "0755"
+
+- name: Prevent service stops from flushing Docker rules
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/nftables.service.d/preserve.conf
+    mode: "0644"
+    content: |
+      [Service]
+      ExecStop=
+  notify: Reload service definitions
+
+- name: Validate the complete nftables transaction before replacing policy
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    mode: "0640"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Apply guest firewall
+
+- name: Apply network policy before exposing services
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the firewall at boot
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started

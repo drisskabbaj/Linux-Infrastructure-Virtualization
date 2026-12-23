@@ -1,0 +1,8 @@
+---
+- name: Reload service definitions
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Apply guest firewall
+  ansible.builtin.command: /usr/sbin/nft -f /etc/nftables.conf
+  changed_when: true

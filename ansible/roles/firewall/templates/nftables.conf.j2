@@ -1,0 +1,44 @@
+#!/usr/sbin/nft -f
+# Rebuild only our table, atomically. Docker retains its own forwarding rules.
+table inet guest {}
+delete table inet guest
+
+table inet guest {
+  set managers {
+    type ipv4_addr
+    flags interval
+    elements = { {{ management_networks | join(', ') }} }
+  }
+
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iifname "lo" accept
+    ct state invalid drop
+    ct state established,related accept
+    ip protocol icmp icmp type { destination-unreachable, time-exceeded, parameter-problem } accept
+    iifname "{{ firewall_lan_interface }}" ip saddr @managers tcp dport 22 accept
+{% if 'vpn_servers' in group_names %}
+    iifname "{{ firewall_lan_interface }}" udp dport {{ vpn_port }} accept
+{% elif 'app_servers' in group_names %}
+    iifname "{{ firewall_lan_interface }}" ip saddr { {{ vpn_clients | join(', ') }} } tcp dport {{ app_port }} accept
+{% elif 'backup_servers' in group_names and not external_backup %}
+    iifname "{{ firewall_lan_interface }}" ip saddr {{ app_address }} tcp dport 22 accept
+{% endif %}
+  }
+
+  chain forward {
+    type filter hook forward priority -10; policy drop;
+{% if 'vpn_servers' in group_names %}
+    ct state established,related accept
+    iifname "wg0" oifname "{{ firewall_lan_interface }}" ip saddr { {{ vpn_clients | join(', ') }} } ip daddr {{ app_address }} tcp dport {{ app_port }} accept
+{% elif 'app_servers' in group_names %}
+    iifname "br-demo" accept
+    oifname "br-demo" ct state established,related accept
+    oifname "br-demo" iifname "lo" accept
+{% endif %}
+  }
+
+  chain output {
+    type filter hook output priority filter; policy accept;
+  }
+}
