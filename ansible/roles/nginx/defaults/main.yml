@@ -1,0 +1,3 @@
+---
+nginx_tls_dir: /etc/nginx/tls
+nginx_client_network: "{{ vpn_address | ansible.utils.ipaddr('network/prefix') }}"

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Infrastructure field guide</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #101e22; color: #eef5ed; font: 1.05rem/1.6 system-ui, sans-serif }
+    main { max-width: 60rem; margin: auto; padding: 9vh 6vw }
+    header, footer { font: .85rem monospace; color: #91ddbf; letter-spacing: .12em }
+    header { display: flex; justify-content: space-between; border-bottom: 1px solid #375151; padding-bottom: 1.5rem }
+    h1 { font-size: clamp(2.6rem, 7vw, 5.2rem); line-height: 1.03; letter-spacing: -.05em; max-width: 12ch }
+    section:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 2rem; margin: 4rem 0 }
+    article { border-top: 2px solid #91ddbf }
+    p { color: #bfd0cd }
+    a { color: inherit; text-underline-offset: .3em }
+    #health { margin-bottom: 3rem }
+    output { display: block; font-size: 1.4rem; font-weight: 600; color: #91ddbf }
+    output.error { color: #ffb79d }
+    button { font: inherit; color: #101e22; background: #91ddbf; padding: .8rem 1.2rem; border: 0; border-radius: .3rem; cursor: pointer }
+    button:disabled { opacity: .6; cursor: wait }
+  </style>
+</head>
+<body>
+  <main>
+    <header><span>OPERATIONS</span><span>PRIVATE NETWORK</span></header>
+    <h1>Infrastructure field guide</h1>
+    <section aria-label="Service roles">
+      <article><h2>vpn01</h2><p>WireGuard routes traffic for this site through the tunnel. Other destinations use your usual connection.</p></article>
+      <article><h2>app01</h2><p>Nginx forwards requests to a read-only container. Check the health endpoint after each release.</p></article>
+      <article><h2>backup01</h2><p>The local backup target holds encrypted snapshots. Restore to a separate directory before replacing files.</p></article>
+    </section>
+    <div id="health" hidden>
+      <output aria-live="polite"></output>
+      <p>This checks whether the web server can serve the field guide. VPN and backup status are checked separately.</p>
+      <button type="button">Check again</button>
+    </div>
+    <footer><a href="/healthz" hidden>CHECK WEBSITE</a></footer>
+  </main>
+  <script>
+    const footer = document.querySelector('footer')
+    const link = footer.querySelector('a')
+    link.hidden = false
+    if (location.protocol === 'file:') {
+      footer.textContent = 'Local file preview. Open the hosted site to check its health.'
+    } else if (location.pathname === '/healthz') {
+      document.title = document.querySelector('h1').textContent = 'Website health'
+      document.querySelector('section').hidden = true
+      document.querySelector('#health').hidden = false
+      link.href = '/'
+      link.textContent = 'BACK TO FIELD GUIDE'
+      const result = document.querySelector('output')
+      const button = document.querySelector('button')
+
+      async function checkWebsite() {
+        button.disabled = true
+        result.classList.remove('error')
+        result.textContent = 'Checking website…'
+        try {
+          const response = await fetch('/healthz', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+          const page = new DOMParser().parseFromString(await response.text(), 'text/html')
+          const valid = response.status === 200 && page.querySelector('h1')?.textContent === 'Infrastructure field guide'
+          result.classList.toggle('error', !valid)
+          result.textContent = (valid ? 'Website reachable' : 'Website check failed') + ' · HTTP ' + response.status
+        } catch {
+          result.classList.add('error')
+          result.textContent = 'Could not reach the website'
+        } finally {
+          result.textContent += ' · ' + new Date().toLocaleTimeString()
+          button.disabled = false
+        }
+      }
+
+      button.addEventListener('click', checkWebsite)
+      checkWebsite()
+    }
+  </script>
+</body>
+</html>

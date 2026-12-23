@@ -1,0 +1,56 @@
+---
+- name: Install the Docker repository key
+  ansible.builtin.get_url:
+    url: "{{ docker_repository }}/gpg"
+    dest: /etc/apt/keyrings/docker.asc
+    checksum: "{{ docker_key_checksum }}"
+    mode: "0644"
+
+- name: Configure the signed Debian Docker repository
+  ansible.builtin.apt_repository:
+    repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] {{ docker_repository }} bookworm stable"
+    filename: docker
+    state: present
+
+- name: Install Docker Engine and Compose
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-compose-plugin
+    state: present
+
+- name: Enable the local Docker service
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Install the demo project
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../applications/demo/"
+    dest: "{{ app_root }}/"
+    directory_mode: "0755"
+    mode: "0644"
+  register: docker_application
+
+- name: Set the loopback port
+  ansible.builtin.copy:
+    dest: "{{ app_root }}/.env"
+    mode: "0644"
+    content: "BACKEND_PORT={{ docker_backend_port }}\n"
+
+- name: Validate Compose interpolation
+  ansible.builtin.command:
+    cmd: docker compose config --quiet
+    chdir: "{{ app_root }}"
+  changed_when: false
+
+- name: Reconcile the application and wait for its health check
+  community.docker.docker_compose_v2:
+    project_src: "{{ app_root }}"
+    state: present
+    recreate: "{{ 'always' if docker_application.changed else 'auto' }}"
+    wait: true
+    wait_timeout: 90

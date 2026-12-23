@@ -1,0 +1,69 @@
+---
+- name: Install Nginx without starting its distribution site
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+    policy_rc_d: 101
+
+- name: Install the administrator certificate and key
+  when: app_tls
+  block:
+    - name: Restrict the TLS directory
+      ansible.builtin.file:
+        path: "{{ nginx_tls_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Copy the certificate chain
+      ansible.builtin.copy:
+        src: "{{ app_certificate }}"
+        dest: "{{ nginx_tls_dir }}/chain.pem"
+        mode: "0644"
+      notify: Reload Nginx
+
+    - name: Copy the private key
+      ansible.builtin.copy:
+        src: "{{ app_private_key }}"
+        dest: "{{ nginx_tls_dir }}/key.pem"
+        mode: "0600"
+      diff: false
+      no_log: true
+      notify: Reload Nginx
+
+- name: Persist the return route for VPN clients
+  ansible.builtin.copy:
+    dest: /etc/network/if-up.d/vpn-return
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      if [ "$IFACE" = "{{ ansible_facts.default_ipv4.interface }}" ]; then
+        ip route replace {{ nginx_client_network }} via {{ gateway_address }} dev "$IFACE"
+      fi
+
+- name: Inspect the VPN route
+  ansible.builtin.command: "ip -4 route show exact {{ nginx_client_network }}"
+  register: nginx_route
+  changed_when: false
+
+- name: Activate the return route without restarting networking
+  ansible.builtin.command: "ip route replace {{ nginx_client_network }} via {{ gateway_address }} dev {{ ansible_facts.default_ipv4.interface }}"
+  when: "('via ' ~ gateway_address ~ ' ') not in nginx_route.stdout"
+  changed_when: true
+
+- name: Validate the complete reverse proxy configuration
+  ansible.builtin.template:
+    src: app.conf.j2
+    dest: /etc/nginx/nginx.conf
+    mode: "0644"
+    validate: /usr/sbin/nginx -t -c %s
+  notify: Reload Nginx
+
+- name: Test the configured certificate pair even on renewal
+  ansible.builtin.command: /usr/sbin/nginx -t
+  changed_when: false
+
+- name: Enable the reverse proxy
+  ansible.builtin.systemd_service:
+    name: nginx
+    enabled: true
+    state: started
