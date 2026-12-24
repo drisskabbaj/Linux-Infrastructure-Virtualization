@@ -1,0 +1,51 @@
+---
+- name: Check host identity, security policy and system services
+  hosts: all
+  become: true
+  tasks:
+    - name: Verify Ansible transport and Python
+      ansible.builtin.ping:
+
+    - name: Check guest identity
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.hostname == inventory_hostname
+          - ansible_facts.distribution_major_version == '12'
+          - ansible_facts.default_ipv4.address == ansible_host
+
+    - name: Read the active resolver configuration
+      ansible.builtin.slurp:
+        src: /etc/resolv.conf
+      register: resolver_config
+
+    - name: Confirm the private network resolvers replaced build-time DNS
+      ansible.builtin.assert:
+        that: resolver_config.content | b64decode | regex_findall('(?m)^nameserver +([0-9.]+)$') == lan_dns
+
+    - name: Check active units
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+      check_mode: true
+      register: checked_unit
+      failed_when: checked_unit.status.ActiveState | default('missing') != 'active'
+      loop: "{{ (required_services + ['ssh.service', 'nftables.service', 'qemu-guest-agent.service', 'apt-daily-upgrade.timer']) | unique }}"
+
+    - name: Inspect effective SSH policy
+      ansible.builtin.command: /usr/sbin/sshd -T
+      register: effective_ssh
+      changed_when: false
+      failed_when: "'permitrootlogin no' not in effective_ssh.stdout or 'authenticationmethods publickey' not in effective_ssh.stdout"
+
+    - name: Read the active guest firewall
+      ansible.builtin.command: nft list table inet guest
+      register: active_firewall
+      changed_when: false
+
+    - name: Require input and forwarding filters
+      ansible.builtin.assert:
+        that:
+          - active_firewall.stdout | regex_findall('policy drop') | length == 2
+          - "'ip saddr @managers tcp dport 22 accept' in active_firewall.stdout"
+          - "'vpn_servers' not in group_names or 'iifname \"wg0\"' in active_firewall.stdout"
+          - "'app_servers' not in group_names or 'tcp dport ' ~ app_port ~ ' accept' in active_firewall.stdout"

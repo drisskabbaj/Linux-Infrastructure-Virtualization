@@ -1,0 +1,53 @@
+---
+- name: Check container health and the management network boundary
+  hosts: app_servers
+  become: true
+  tasks:
+    - name: Test the private container endpoint
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ docker_backend_port }}/healthz"
+        use_proxy: false
+        return_content: true
+      register: backend
+      failed_when: backend.status != 200 or 'Infrastructure field guide' not in backend.content
+
+    - name: Require the application port to be closed to the management controller
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host }}"
+        port: "{{ app_port }}"
+        state: stopped
+        timeout: 8
+        connect_timeout: 2
+      become: false
+      delegate_to: localhost
+
+    - name: Request the application from the independent WireGuard client
+      ansible.builtin.script:
+        cmd: >-
+          ../../scripts/health-check.sh
+          {{ vpn_probe | quote }} {{ vpn_probe_interface | quote }} {{ app_domain | quote }}
+          {{ app_address | quote }} {{ app_port }} {{ 'https' if app_tls else 'http' }}
+        executable: /bin/bash
+      delegate_to: localhost
+      become: false
+      register: vpn_request
+      # A client can retain its previous session briefly after the gateway reboots.
+      until: "vpn_request is succeeded or 'curl: (28)' not in (vpn_request.stderr | default(''))"
+      retries: 12
+      delay: 5
+      changed_when: false
+
+- name: Require a recent authenticated WireGuard handshake
+  hosts: vpn_servers
+  become: true
+  tasks:
+    - name: Read peer handshake timestamps
+      ansible.builtin.command: wg show wg0 latest-handshakes
+      register: peer_status
+      changed_when: false
+
+    - name: Confirm that a configured peer exchanged keys recently
+      ansible.builtin.assert:
+        that:
+          - peer_status.stdout_lines | length == vpn_peers | length
+          - ansible_facts.date_time.epoch | int - (peer_status.stdout_lines | map('split') | map('last') | map('int') | max) < 180

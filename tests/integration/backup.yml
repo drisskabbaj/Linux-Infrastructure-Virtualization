@@ -1,0 +1,38 @@
+---
+- name: Record the previous snapshot IDs
+  hosts: app_servers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the current snapshot list
+      ansible.builtin.command: "/usr/local/sbin/restic-store snapshots --host {{ inventory_hostname }} --tag demo --json"
+      register: previous_snapshots
+      changed_when: false
+
+- name: Trigger the scheduled backup job
+  ansible.builtin.import_playbook: ../../ansible/playbooks/backup.yml
+
+- name: Verify the encrypted repository
+  hosts: app_servers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the newest application snapshot
+      ansible.builtin.command: "/usr/local/sbin/restic-store snapshots --host {{ inventory_hostname }} --tag demo --latest 1 --json"
+      register: recent_snapshots
+      changed_when: false
+
+    - name: Select the new snapshot for recovery
+      ansible.builtin.set_fact:
+        restore_snapshot: "{{ (recent_snapshots.stdout | from_json | first).id }}"
+
+    - name: Confirm a new snapshot was written
+      ansible.builtin.assert:
+        that: restore_snapshot not in (previous_snapshots.stdout | from_json | default([], true) | map(attribute='id') | list)
+
+    - name: Read and verify every repository data pack
+      ansible.builtin.command: /usr/local/sbin/restic-store check --read-data
+      changed_when: false
+
+- name: Recover the new snapshot and verify its files
+  ansible.builtin.import_playbook: ../../ansible/playbooks/restore.yml

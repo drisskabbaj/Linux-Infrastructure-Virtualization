@@ -1,0 +1,9 @@
+---
+- name: Verify the provisioned guests
+  ansible.builtin.import_playbook: ../../tests/integration/infrastructure.yml
+
+- name: Exercise the VPN and application paths
+  ansible.builtin.import_playbook: ../../tests/integration/application.yml
+
+- name: Create and restore a real snapshot
+  ansible.builtin.import_playbook: ../../tests/integration/backup.yml
