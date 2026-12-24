@@ -1,0 +1,39 @@
+---
+- name: Render configuration against the example inventory on the controller
+  hosts: all
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../ansible/roles/restic/defaults/main.yml
+    - ../ansible/roles/nginx/defaults/main.yml
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    firewall_lan_interface: ens18
+    wireguard_key:
+      content: "{{ 'syntax-check' | b64encode }}"
+  tasks:
+    - name: Render guest firewall rules
+      ansible.builtin.template:
+        src: ../ansible/roles/firewall/templates/nftables.conf.j2
+        dest: "{{ render_dir }}/{{ inventory_hostname }}.nft"
+        mode: "0600"
+
+    - name: Render the gateway configuration
+      ansible.builtin.template:
+        src: ../ansible/roles/wireguard/templates/wg0.conf.j2
+        dest: "{{ render_dir }}/wg0.conf"
+        mode: "0600"
+      when: "'vpn_servers' in group_names"
+
+    - name: Render application and backup configuration
+      ansible.builtin.template:
+        src: "../ansible/roles/{{ item }}.j2"
+        dest: "{{ render_dir }}/{{ item | basename }}"
+        mode: "0600"
+      loop:
+        - nginx/templates/app.conf
+        - restic/templates/restic-store.sh
+        - restic/templates/restic-backup.sh
+        - restic/templates/restic-backup.timer
+        - restic/templates/restic-backup.service
+      when: "'app_servers' in group_names"

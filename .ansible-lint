@@ -1,0 +1,7 @@
+---
+profile: production
+offline: true
+exclude_paths:
+  - .venv/
+  - .ansible/
+  - ansible/inventories/lab/hosts.yml
