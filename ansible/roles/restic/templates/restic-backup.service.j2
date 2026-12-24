@@ -1,0 +1,19 @@
+[Unit]
+Description=Back up the private application to encrypted SFTP storage
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/restic-backup
+UMask=0077
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+CacheDirectory=restic
+Environment=RESTIC_CACHE_DIR=/var/cache/restic
+RuntimeDirectory=restic-backup
+ReadWritePaths=/var/lib/restic
+TimeoutStartSec=3h

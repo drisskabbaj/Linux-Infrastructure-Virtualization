@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+exec /usr/bin/restic --repo 'sftp:repository:{{ backup_path }}' \
+  --password-file /etc/restic/password \
+  -o 'sftp.command=ssh -F /etc/restic/ssh_config -s repository sftp' "$@"

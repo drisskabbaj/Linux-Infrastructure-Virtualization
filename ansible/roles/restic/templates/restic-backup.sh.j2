@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+exec 9>/run/restic-backup/job.lock
+flock -n 9 || { echo "A backup is already running" >&2; exit 1; }
+store=/usr/local/sbin/restic-store
+root={{ app_root | quote }}
+cd /
+echo "Recording application and configuration checksums"
+sha256sum "${root#/}/html/index.html" "${root#/}/compose.yml" "${root#/}/nginx.conf" \
+  etc/nginx/nginx.conf etc/nftables.conf > /var/lib/restic/SHA256SUMS
+
+echo "Backing up the application and host configuration"
+"$store" backup --quiet --tag demo --host {{ inventory_hostname | quote }} \
+  "$root" /etc/nginx/nginx.conf /etc/nftables.conf /etc/ssh/sshd_config.d \
+  /etc/network/if-up.d/vpn-return /var/lib/restic/SHA256SUMS
+echo "Checking repository integrity before pruning"
+"$store" check --quiet
+"$store" forget --quiet --host {{ inventory_hostname | quote }} --tag demo \
+  --keep-daily {{ restic_keep_daily | int }} --keep-weekly {{ restic_keep_weekly | int }} \
+  --keep-monthly {{ restic_keep_monthly | int }} --prune
+echo "Backup and retention completed"

@@ -1,0 +1,3 @@
+---
+backup_server_jail: /srv/sftp
+backup_server_directory_mode: "0700"

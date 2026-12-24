@@ -1,0 +1,111 @@
+---
+- name: Require an escrowed password and a valid retention policy
+  ansible.builtin.assert:
+    that:
+      - lookup('env', 'RESTIC_PASSWORD') | length >= 20
+      - restic_keep_daily | int > 0
+      - restic_keep_weekly | int >= 0
+      - restic_keep_monthly | int >= 0
+      - backup_path is match('^/[a-zA-Z0-9_/-]+$')
+      - app_root is match('^/[a-zA-Z0-9_/-]+$')
+      - restic_host_key is match('^ssh-ed25519 ')
+    fail_msg: Supply RESTIC_PASSWORD and review repository settings.
+  no_log: true
+
+- name: Install the backup tools
+  ansible.builtin.apt:
+    name:
+      - restic
+      - openssh-client
+      - util-linux
+    state: present
+
+- name: Protect backup credentials and manifests
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - /etc/restic
+    - /var/lib/restic
+
+- name: Install the SFTP private key
+  ansible.builtin.copy:
+    src: "{{ backup_private_key }}"
+    dest: /etc/restic/id_ed25519
+    mode: "0600"
+  no_log: true
+  diff: false
+
+- name: Store the password outside the systemd environment
+  ansible.builtin.copy:
+    dest: /etc/restic/password
+    content: "{{ lookup('env', 'RESTIC_PASSWORD') }}\n"
+    mode: "0600"
+  no_log: true
+  diff: false
+
+- name: Pin the SFTP server by alias
+  ansible.builtin.copy:
+    dest: /etc/restic/known_hosts
+    mode: "0600"
+    content: "repository {{ restic_host_key }}\n"
+
+- name: Configure non-interactive SFTP
+  ansible.builtin.copy:
+    dest: /etc/restic/ssh_config
+    mode: "0600"
+    validate: /usr/bin/ssh -G -F %s repository
+    content: |
+      Host repository
+        HostName {{ restic_hostname }}
+        Port {{ restic_port }}
+        User {{ backup_user }}
+        HostKeyAlias repository
+        HostKeyAlgorithms ssh-ed25519
+        UserKnownHostsFile /etc/restic/known_hosts
+        StrictHostKeyChecking yes
+        BatchMode yes
+        IdentityFile /etc/restic/id_ed25519
+        IdentitiesOnly yes
+        ConnectTimeout 15
+
+- name: Install the repository command and backup job
+  ansible.builtin.template:
+    src: "{{ item }}.sh.j2"
+    dest: "/usr/local/sbin/{{ item }}"
+    mode: "0700"
+    validate: /bin/bash -n %s
+  loop:
+    - restic-store
+    - restic-backup
+
+- name: Initialize only an unconfigured managed repository
+  ansible.builtin.command: /usr/local/sbin/restic-store init
+  when:
+    - not external_backup
+    - not hostvars[groups['backup_servers'][0]].backup_server_repository.stat.exists
+  changed_when: true
+
+- name: Confirm access to the encrypted repository
+  ansible.builtin.command: /usr/local/sbin/restic-store snapshots --quiet
+  changed_when: false
+
+- name: Install systemd backup units
+  ansible.builtin.template:
+    src: "restic-backup.{{ item }}.j2"
+    dest: "/etc/systemd/system/restic-backup.{{ item }}"
+    mode: "0644"
+  loop:
+    - service
+    - timer
+  notify: Restart backup timer
+
+- name: Activate changed timer configuration
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the daily backup timer
+  ansible.builtin.systemd_service:
+    name: restic-backup.timer
+    state: started
+    enabled: true

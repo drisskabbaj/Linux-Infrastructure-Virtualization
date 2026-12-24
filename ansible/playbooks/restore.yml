@@ -1,0 +1,52 @@
+---
+- name: Recover into a fresh root-only directory
+  hosts: app_servers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Validate the requested snapshot selector
+      ansible.builtin.assert:
+        that:
+          - restore_snapshot is match('^(latest|[0-9a-f]{8,64})$')
+          - restore_parent.startswith('/')
+          - restore_parent != '/'
+          - not restore_parent.startswith(app_root)
+          - "'..' not in restore_parent.split('/')"
+
+    - name: Create the staging root
+      ansible.builtin.file:
+        path: "{{ restore_parent }}"
+        state: directory
+        mode: "0700"
+
+    - name: Reserve a new directory without replacing previous restores
+      ansible.builtin.tempfile:
+        path: "{{ restore_parent }}"
+        state: directory
+        prefix: snapshot-
+      register: recovery
+
+    - name: Restore and verify snapshot data
+      ansible.builtin.command:
+        argv:
+          - /usr/local/sbin/restic-store
+          - restore
+          - "{{ restore_snapshot }}"
+          - --host
+          - "{{ inventory_hostname }}"
+          - --tag
+          - demo
+          - --verify
+          - --target
+          - "{{ recovery.path }}"
+      changed_when: true
+
+    - name: Compare recovered content with the saved manifest
+      ansible.builtin.script:
+        cmd: "../../scripts/test-restore.sh {{ recovery.path | quote }} {{ app_root | quote }}"
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Report the verified staging path
+      ansible.builtin.debug:
+        msg: "Verified recovery directory {{ recovery.path }}"

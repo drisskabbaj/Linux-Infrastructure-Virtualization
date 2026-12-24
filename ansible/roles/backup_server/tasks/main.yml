@@ -1,0 +1,75 @@
+---
+- name: Require a simple absolute repository path inside the jail
+  ansible.builtin.assert:
+    that:
+      - backup_path is match('^/[a-zA-Z0-9_-]+$')
+      - backup_user is match('^[a-z_][a-z0-9_-]+$')
+      - backup_user != 'root'
+
+- name: Create the SFTP group
+  ansible.builtin.group:
+    name: "{{ backup_user }}"
+    system: true
+
+- name: Create a locked account without an interactive shell
+  ansible.builtin.user:
+    name: "{{ backup_user }}"
+    group: "{{ backup_user }}"
+    home: /
+    create_home: false
+    shell: /usr/sbin/nologin
+    password_lock: true
+    system: true
+
+- name: Ensure root controls the chroot and key directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ backup_server_jail }}"
+    - /etc/ssh/authorized_keys
+
+- name: Allow writes only in the repository
+  ansible.builtin.file:
+    path: "{{ backup_server_jail }}{{ backup_path }}"
+    state: directory
+    owner: "{{ backup_user }}"
+    group: "{{ backup_user }}"
+    mode: "{{ backup_server_directory_mode }}"
+
+- name: Bind the repository key to the application VM
+  ansible.builtin.copy:
+    dest: "/etc/ssh/authorized_keys/{{ backup_user }}"
+    mode: "0644"
+    content: |
+      restrict,from="{{ app_address }}" {{ lookup('file', backup_public_key) }}
+
+- name: Confine the backup account to SFTP
+  ansible.builtin.blockinfile:
+    path: /etc/ssh/sshd_config
+    marker: "# {mark} ANSIBLE SFTP"
+    validate: /usr/sbin/sshd -t -f %s
+    block: |
+      Match User {{ backup_user }}
+          AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+          ChrootDirectory {{ backup_server_jail }}
+          ForceCommand internal-sftp -d {{ backup_path }} -u 0077
+          DisableForwarding yes
+          PermitTTY no
+  notify: Reload SFTP configuration
+
+- name: Activate SFTP before initializing Restic
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the verified server identity for the application guest
+  ansible.builtin.slurp:
+    src: /etc/ssh/ssh_host_ed25519_key.pub
+  register: backup_server_host_key
+
+- name: Check for an existing repository
+  ansible.builtin.stat:
+    path: "{{ backup_server_jail }}{{ backup_path }}/config"
+  register: backup_server_repository

@@ -1,0 +1,66 @@
+---
+- name: Secure the Debian guests before installing services
+  hosts: all
+  become: true
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Require a valid management path and a unique client list
+      ansible.builtin.assert:
+        that:
+          - admin_user != 'root'
+          - admin_user is match('^[a-z_][a-z0-9_-]+$')
+          - admin_user != backup_user
+          - backup_user is match('^[a-z_][a-z0-9_-]+$')
+          - backup_user != 'root'
+          - management_networks | length > 0
+          - management_networks | ansible.utils.ipv4('network/prefix') | length == management_networks | length
+          - "'0.0.0.0/0' not in management_networks"
+          - vpn_clients | length > 0
+          - vpn_clients | unique | length == vpn_clients | length
+          - vpn_clients | ansible.utils.ipv4('address') | length == vpn_clients | length
+          - vpn_clients | ansible.utils.ipaddr(vpn_address | ansible.utils.ipaddr('network/prefix')) | length == vpn_clients | length
+          - vpn_address | ansible.utils.ipaddr('address') not in vpn_clients
+          - vpn_address | ansible.utils.ipaddr('network') not in vpn_clients
+          - vpn_address | ansible.utils.ipaddr('broadcast') not in vpn_clients
+          - not (ansible_host is ansible.utils.in_network(vpn_address | ansible.utils.ipaddr('network/prefix')))
+          - vpn_port | int >= 1 and vpn_port | int <= 65535
+          - vpn_peers | map(attribute='public_key') | unique | length == vpn_peers | length
+          - app_domain is match('^[a-zA-Z0-9][a-zA-Z0-9.-]+$')
+          - ansible_facts.default_ipv4.address == ansible_host
+          - ansible_facts.distribution == 'Debian'
+          - ansible_facts.distribution_major_version == '12'
+
+    - name: Validate WireGuard public keys
+      ansible.builtin.assert:
+        that: item.public_key is match('^[A-Za-z0-9+/]{43}=$')
+      loop: "{{ vpn_peers }}"
+
+    - name: Wait for first boot configuration
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+
+  roles:
+    - common
+    - firewall
+
+- name: Configure the restricted SFTP repository
+  hosts: backup_servers
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: backup_server
+      when: not external_backup
+
+- name: Configure the VPN gateway
+  hosts: vpn_servers
+  become: true
+  roles:
+    - wireguard
+
+- name: Deploy and protect the private application
+  hosts: app_servers
+  become: true
+  roles:
+    - docker
+    - nginx
+    - restic
