@@ -1,0 +1,36 @@
+---
+name: Validate infrastructure
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check versions.yml and read tool versions
+        id: versions
+        run: python3 infrastructure/versions.py check >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ steps.versions.outputs.python }}
+          cache: pip
+      - uses: hashicorp/setup-packer@v3
+        with:
+          version: ${{ steps.versions.outputs.packer }}
+      - name: Install lint tools and pinned dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          make deps
+      - name: Check playbooks, templates, scripts and Compose
+        run: make validate
+      - name: Start the demo and check its response
+        run: make smoke
